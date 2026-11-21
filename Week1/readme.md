@@ -51,3 +51,52 @@ The first overlaps snet-web, and the second sits outside the VNet’s range. Rea
 5. Clean up
 
 az group delete --name rg-learn-net --yes --no-wait
+
+
+
+
+1. Rebuild the base
+
+az group create --name rg-learn-net --location centralindia
+az network vnet create --resource-group rg-learn-net --name vnet-learning --address-prefixes 10.0.0.0/16 --subnet-name snet-web --subnet-prefixes 10.0.1.0/24
+
+2. Create the NSG
+
+az network nsg create --resource-group rg-learn-net --name nsg-web
+
+3. Allow SSH from only your IP, and HTTP from anywhere
+
+$myip = (Invoke-RestMethod https://api.ipify.org)
+az network nsg rule create --resource-group rg-learn-net --nsg-name nsg-web --name allow-ssh --priority 100 --direction Inbound --access Allow --protocol Tcp --destination-port-ranges 22 --source-address-prefixes $myip
+az network nsg rule create --resource-group rg-learn-net --nsg-name nsg-web --name allow-http --priority 110 --direction Inbound --access Allow --protocol Tcp --destination-port-ranges 80 --source-address-prefixes "*"
+
+4. View all rules, including the defaults
+
+az network nsg rule list --resource-group rg-learn-net --nsg-name nsg-web --include-default -o table
+
+5. Attach the NSG to the subnet
+
+az network vnet subnet update --resource-group rg-learn-net --vnet-name vnet-learning --name snet-web --network-security-group nsg-web
+
+6. Create a public IP
+
+az network public-ip create --resource-group rg-learn-net --name pip-learn --sku Standard --allocation-method Static
+az network public-ip show --resource-group rg-learn-net --name pip-learn --query ipAddress -o tsv
+
+7. Break it on purpose: create a rule with the same priority as an existing one. It should fail. Write one line on why.
+
+az network nsg rule create --resource-group rg-learn-net --nsg-name nsg-web --name deny-test --priority 100 --direction Inbound --access Deny --protocol Tcp --destination-port-ranges 443 --source-address-prefixes "*"
+
+8. Look in the portal: open nsg-web, check the inbound rules, and find the subnet it’s attached to.
+
+9. Clean up (don’t skip it)
+
+az group delete --name rg-learn-net --yes
+
+A Standard public IP is billed by the hour, so deleting it matters more than usual.
+
+10. Notes and commit: add the commands and your error explanation to Week1/readme.md, then:
+
+git add -A
+git commit -m "Wednesday: NSG and public IP"
+git push
