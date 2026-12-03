@@ -1,4 +1,4 @@
-1. Sign in from the terminal
+1. Sign in from the terminal  
 
 az login
 az account show -o table
@@ -168,3 +168,78 @@ PS C:\Users\flltd\.ssh> az vm run-command invoke -g rg-learn-net -n vm-learn --c
 }
 
    31  sudo ufw disable
+
+
+
+
+
+   1. Start the base build (5 min), then read while it runs
+cd /mnt/c/Users/flltd/pragya/azure-learning/Week2
+bash peering-base.sh
+
+It takes about 5 minutes and prints a table of IPs at the end. Note the private IPs of vm-a and vm-b (probably 10.1.1.4 and 10.2.1.4) and vm-a's public IP.
+
+2. Concepts (35 min)
+System routes: Azure gives every subnet default routes automatically: to its own VNet, to peered VNets (once peering is connected), and to the internet.
+UDR (user-defined route): a route table you attach to a subnet. If its address prefix is more specific than or equal to a system route, it overrides it. The next hop can be a VM or firewall (VirtualAppliance), a gateway, or None (drops the traffic).
+Why companies use UDRs: to force traffic through a firewall in the hub, which you'll see in Friday's hub-and-spoke lab.
+Private DNS zone: gives VMs names like vmb.learn.internal inside your VNets. A zone does nothing until you link a VNet to it. Only linked VNets can resolve its names.
+Goal: explain in 2 minutes how a UDR overrides a system route, and why a private DNS zone needs a VNet link.
+3. Lab part 1: read the effective routes (25 min)
+az network nic show-effective-route-table -g rg-w2-peering -n vm-aVMNic -o table
+
+Find these rows and note the Source and Next Hop Type column for each:
+
+10.1.0.0/16 → VnetLocal (its own VNet)
+10.2.0.0/16 → VNetPeering (the peered VNet)
+0.0.0.0/0 → Internet
+
+Also open the same view in the portal: VM → Networking → network interface → Effective routes. Take a screenshot for your README.
+
+Confirm the baseline works before breaking anything. SSH into vm-a and run:
+
+ping -c 3 10.2.1.4
+
+(Use vm-b's real private IP.)
+
+4. Lab part 2: private DNS (45 min)
+RG=rg-w2-peering
+VMB_IP=10.2.1.4   # replace with vm-b's actual private IP
+
+az network private-dns zone create -g $RG -n learn.internal
+az network private-dns link vnet create -g $RG -z learn.internal -n link-a -v vnet-a -e false
+az network private-dns record-set a add-record -g $RG -z learn.internal -n vmb -a $VMB_IP
+az network private-dns record-set a list -g $RG -z learn.internal -o table
+
+Test from vm-a (SSH in with its public IP):
+
+getent hosts vmb.learn.internal
+ping -c 3 vmb.learn.internal
+
+Both should work. getent avoids having to install nslookup. Allow up to a minute after creating the link before the name resolves.
+
+Then test from vm-b. The same command fails, because vnet-b isn't linked:
+
+getent hosts vmb.learn.internal
+
+Back in your terminal, add the link and retry from vm-b:
+
+az network private-dns link vnet create -g $RG -z learn.internal -n link-b -v vnet-b -e false
+
+Wait a minute, then rerun getent hosts vmb.learn.internal on vm-b. It now resolves.
+
+5. Break it on purpose: a bad UDR (20 min)
+az network route-table create -g $RG -n rt-a
+az network route-table route create -g $RG --route-table-name rt-a -n to-b --address-prefix 10.2.0.0/16 --next-hop-type VirtualAppliance --next-hop-ip-address 10.1.1.100
+az network vnet subnet update -g $RG --vnet-name vnet-a -n snet-a --route-table rt-a
+
+There is no device at 10.1.1.100, so traffic to the peered VNet now goes into a black hole.
+
+SSH into vm-a (it still works, because SSH comes in over the internet and your route only covers 10.2.0.0/16).
+Run ping -c 3 10.2.1.4. It now fails.
+Look at the effective routes again. Your to-b route has overridden the peering route, which now shows as Invalid.
+az network nic show-effective-route-table -g $RG -n vm-aVMNic -o table
+Undo it, and ping again to confirm it works:
+az network vnet subnet update -g $RG --vnet-name vnet-a -n snet-a --remove routeTable
+
+Write one line in your notes on why the UDR won. (It's more specific than the default route for the same prefix, so Azure prefers it. In practice, the longest prefix match wins, and a user route wins a tie.)

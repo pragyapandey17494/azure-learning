@@ -1,0 +1,17 @@
+- hosts: all
+  become: true
+  tasks:
+    - name: Install nginx
+      ansible.builtin.apt:
+        name: nginx
+        state: present
+        update_cache: true
+    - name: Deploy custom page
+      ansible.builtin.copy:
+        content: "<h1>Deployed by Ansible on {{ ansible_hostname }}</h1>\n"
+        dest: /var/www/html/index.html
+    - name: Ensure nginx is running
+      ansible.builtin.service:
+        name: nginx
+        state: started
+        enabled: true
